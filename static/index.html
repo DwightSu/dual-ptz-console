@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>双目云台 ONVIF 控制台 (.68 可见光 / .64 热成像)</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192232;
+      --border: #273349;
+      --text: #e6edf7;
+      --muted: #8fa1bd;
+      --accent: #38bdf8;
+      --accent-2: #2563eb;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .status-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill .led { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .pill.ok { color: #bbf7d0; border-color: #166534; }
+    .pill.ok .led { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+    .pill.err { color: #fecaca; border-color: #7f1d1d; }
+    .pill.err .led { background: var(--err); }
+    .toolbar { display: flex; gap: 6px; align-items: center; }
+    button, select, input[type="text"] {
+      font-family: inherit;
+      color: var(--text);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 11px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+    }
+    input[type="text"] { cursor: text; }
+    button:hover { background: #222e42; border-color: #3b4e6e; }
+    button:active { transform: translateY(1px); }
+    button.primary { background: var(--accent-2); border-color: #3b82f6; }
+    button.primary:hover { background: #1d4ed8; }
+    button.success { background: #15803d; border-color: #22c55e; }
+    button.danger { background: #991b1b; border-color: #ef4444; }
+    button.active { background: #0369a1; border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.35); }
+
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      gap: 14px;
+      padding: 14px;
+      min-height: 0;
+    }
+    @media (max-width: 1120px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .video-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      align-content: start;
+    }
+    .video-grid.single-visible .cam-card[data-cam="thermal"] { display: none; }
+    .video-grid.single-thermal .cam-card[data-cam="visible"] { display: none; }
+    .video-grid.single-visible, .video-grid.single-thermal { grid-template-columns: 1fr; }
+    @media (max-width: 820px) {
+      .video-grid { grid-template-columns: 1fr; }
+    }
+
+    .cam-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .cam-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 8px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .cam-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .cam-meta { font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+    .cam-actions { display: flex; gap: 6px; align-items: center; }
+    .cam-actions button, .cam-actions select { padding: 4px 8px; font-size: 12px; }
+    .viewport {
+      position: relative;
+      background: #05070b;
+      aspect-ratio: 16 / 9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .viewport img {
+      width: 100%; height: 100%; object-fit: contain; display: block;
+      user-select: none; -webkit-user-drag: none;
+    }
+    .hud {
+      position: absolute; left: 10px; bottom: 8px;
+      background: rgba(11, 15, 23, 0.72);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 6px; padding: 3px 8px;
+      font-size: 11px; color: #cbd5e1;
+      font-family: ui-monospace, Consolas, monospace;
+      pointer-events: none;
+    }
+    .cam-foot {
+      padding: 6px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);
+    }
+    .rtsp-uri {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: ui-monospace, Consolas, monospace; color: #94a3b8;
+    }
+
+    .sidebar {
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-title {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 14px; font-weight: 600;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .row-wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .label { font-size: 12px; color: var(--muted); }
+
+    .ptz-layout {
+      display: grid; grid-template-columns: 156px 1fr; gap: 12px; align-items: center;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 48px);
+      grid-template-rows: repeat(3, 44px);
+      gap: 5px;
+    }
+    .dpad button {
+      padding: 0; font-size: 16px; font-weight: 600;
+      display: flex; align-items: center; justify-content: center;
+      touch-action: none; user-select: none;
+    }
+    .dpad button.stop { background: #3f1d24; border-color: #7f1d1d; color: #fecaca; font-size: 12px; }
+    .zoom-col { display: flex; flex-direction: column; gap: 8px; }
+    .zoom-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .zoom-btns button { touch-action: none; user-select: none; padding: 9px 6px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    .meter-wrap {
+      height: 8px; background: #0a0f18; border: 1px solid var(--border);
+      border-radius: 999px; overflow: hidden; flex: 1;
+    }
+    .meter-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #38bdf8, #f59e0b);
+      transition: width 0.08s linear;
+    }
+    .ptt-btn {
+      padding: 10px 12px; font-weight: 600; flex: 1;
+      touch-action: none; user-select: none;
+    }
+    .ptt-btn.talking {
+      background: #b91c1c; border-color: #f87171;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.5);
+    }
+
+    .log-bar {
+      margin: 0 14px 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .log-bar summary {
+      padding: 8px 12px; cursor: pointer; font-size: 12px; color: var(--muted);
+      background: var(--panel-2); user-select: none;
+    }
+    #logBox {
+      margin: 0; padding: 8px 12px; max-height: 150px; overflow-y: auto;
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #94a3b8;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>双目云台 ONVIF 控制台</span>
+    </div>
+    <div class="status-group">
+      <span class="pill" id="pill-visible"><span class="led"></span>可见光 192.168.1.68: 检测中</span>
+      <span class="pill" id="pill-thermal"><span class="led"></span>热成像 192.168.1.64: 检测中</span>
+      <span class="pill" id="pill-audio"><span class="led"></span>语音对讲: 待机</span>
+    </div>
+    <div class="toolbar">
+      <button class="active" data-layout="dual" onclick="setLayout('dual', this)">双画面</button>
+      <button data-layout="single-visible" onclick="setLayout('single-visible', this)">仅可见光</button>
+      <button data-layout="single-thermal" onclick="setLayout('single-thermal', this)">仅热成像</button>
+      <button onclick="refreshStatus(true)">刷新状态</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="video-grid" id="videoGrid">
+      <!-- Visible Zoom Camera .68 -->
+      <article class="cam-card" data-cam="visible">
+        <div class="cam-head">
+          <div class="cam-title">
+            <span>可见光变焦相机</span>
+            <span class="cam-meta">192.168.1.68</span>
+          </div>
+          <div class="cam-actions">
+            <select id="profile-visible" onchange="switchProfile('visible')">
+              <option value="sub" selected>子码流 (704×576 流畅)</option>
+              <option value="main">主码流 (2560×1440 高清)</option>
+            </select>
+            <button onclick="snapshot('visible')">抓拍</button>
+            <button onclick="toggleFullscreen('vp-visible')">全屏</button>
+          </div>
+        </div>
+        <div class="viewport" id="vp-visible">
+          <img id="img-visible" src="/api/video/visible?profile=sub" alt="可见光视频流" />
+          <div class="hud" id="hud-visible">连接 RTSP 中...</div>
+        </div>
+        <div class="cam-foot">
+          <span class="rtsp-uri" id="uri-visible">rtsp://192.168.1.68:554/Streaming/Channels/102</span>
+          <button onclick="copyUri('visible')">复制 RTSP</button>
+        </div>
+      </article>
+
+      <!-- Thermal PTZ Camera .64 -->
+      <article class="cam-card" data-cam="thermal">
+        <div class="cam-head">
+          <div class="cam-title">
+            <span>测温热像仪云台</span>
+            <span class="cam-meta">192.168.1.64</span>
+          </div>
+          <div class="cam-actions">
+            <select id="profile-thermal" onchange="switchProfile('thermal')">
+              <option value="main" selected>主码流 (1280×720)</option>
+              <option value="sub">子码流 (384×288)</option>
+            </select>
+            <button onclick="snapshot('thermal')">抓拍</button>
+            <button onclick="toggleFullscreen('vp-thermal')">全屏</button>
+          </div>
+        </div>
+        <div class="viewport" id="vp-thermal">
+          <img id="img-thermal" src="/api/video/thermal?profile=main" alt="热成像视频流" />
+          <div class="hud" id="hud-thermal">连接 RTSP 中...</div>
+        </div>
+        <div class="cam-foot">
+          <span class="rtsp-uri" id="uri-thermal">rtsp://192.168.1.64:554/Streaming/Channels/101</span>
+          <button onclick="copyUri('thermal')">复制 RTSP</button>
+        </div>
+      </article>
+    </section>
+
+    <aside class="sidebar">
+      <!-- PTZ Control -->
+      <section class="card">
+        <div class="card-title">
+          <span>ONVIF 云台与变倍</span>
+          <select id="ptzTarget" onchange="loadPresets()">
+            <option value="auto" selected>联动 (云台.64 + 变倍.68)</option>
+            <option value="thermal">热成像云台 (.64)</option>
+            <option value="visible">可见光变倍 (.68)</option>
+          </select>
+        </div>
+        <div class="ptz-layout">
+          <div class="dpad">
+            <button data-pan="-1" data-tilt="1">↖</button>
+            <button data-pan="0" data-tilt="1">↑</button>
+            <button data-pan="1" data-tilt="1">↗</button>
+            <button data-pan="-1" data-tilt="0">←</button>
+            <button class="stop" onclick="ptzStop()">停止</button>
+            <button data-pan="1" data-tilt="0">→</button>
+            <button data-pan="-1" data-tilt="-1">↙</button>
+            <button data-pan="0" data-tilt="-1">↓</button>
+            <button data-pan="1" data-tilt="-1">↘</button>
+          </div>
+          <div class="zoom-col">
+            <div class="zoom-btns">
+              <button data-zoom="1">变倍 +</button>
+              <button data-zoom="-1">变倍 -</button>
+            </div>
+            <div>
+              <div class="row"><span class="label">速度</span><span class="label" id="speedLabel">50%</span></div>
+              <input type="range" id="ptzSpeed" min="10" max="100" value="50" oninput="speedLabel.textContent=this.value+'%'" />
+            </div>
+            <div class="label">支持键盘 WASD / 方向键控制</div>
+          </div>
+        </div>
+        <div class="row">
+          <select id="presetSelect" style="flex:1"></select>
+          <button class="primary" onclick="presetAction('goto')">调用</button>
+          <button onclick="presetAction('set')">保存</button>
+          <button onclick="presetAction('remove')">删除</button>
+        </div>
+      </section>
+
+      <!-- Light Control -->
+      <section class="card">
+        <div class="card-title">
+          <span>补光灯控制 (.68)</span>
+          <span class="cam-meta" id="lightStatusText">已关闭</span>
+        </div>
+        <div class="row-wrap">
+          <button id="btn-light-on" class="success" style="flex:1" onclick="setLight({action:'on'})">开灯</button>
+          <button id="btn-light-off" style="flex:1" onclick="setLight({action:'off'})">关灯</button>
+        </div>
+        <div>
+          <div class="row"><span class="label">亮度</span><span class="label" id="lightBrightVal">80%</span></div>
+          <input type="range" id="lightBright" min="0" max="100" value="80"
+                 oninput="lightBrightVal.textContent=this.value+'%'"
+                 onchange="applyLightBrightness()" />
+        </div>
+      </section>
+
+      <!-- Two-Way Audio Intercom -->
+      <section class="card">
+        <div class="card-title">
+          <span>双向语音对讲 (.68 ONVIF)</span>
+          <span class="cam-meta" id="audioCounters">RX:0 TX:0</span>
+        </div>
+        <div class="row">
+          <button id="btnListen" onclick="toggleListen()" style="flex:1">开启监听</button>
+          <button id="btnTalkLock" onclick="toggleTalkLock()" style="flex:1">锁定对讲</button>
+        </div>
+        <div class="row">
+          <button id="btnPtt" class="ptt-btn">按住喊话 (PTT)</button>
+        </div>
+        <div class="row">
+          <span class="label" style="width:52px">监听音量</span>
+          <div class="meter-wrap"><div class="meter-fill" id="rxMeter"></div></div>
+          <input type="range" id="localGain" min="0" max="200" value="100" style="width:90px" />
+        </div>
+        <div class="row">
+          <span class="label" style="width:52px">麦克发送</span>
+          <div class="meter-wrap"><div class="meter-fill" id="txMeter"></div></div>
+          <span class="label" id="talkState" style="width:90px;text-align:right">未发送</span>
+        </div>
+        <div class="row">
+          <span class="label">相机喇叭 <b id="camSpkVal">60</b></span>
+          <input type="range" id="camSpkVol" min="0" max="100" value="60" style="width:130px"
+                 oninput="camSpkVal.textContent=this.value" onchange="saveAudioConfig()" />
+        </div>
+        <div class="row">
+          <span class="label">相机麦敏 <b id="camMicVal">100</b></span>
+          <input type="range" id="camMicVol" min="0" max="100" value="100" style="width:130px"
+                 oninput="camMicVal.textContent=this.value" onchange="saveAudioConfig()" />
+        </div>
+        <div class="label" id="micHint" style="color:#fbbf24;display:none"></div>
+      </section>
+    </aside>
+  </main>
+
+  <details class="log-bar">
+    <summary>ONVIF / RTSP 运行日志 (点击展开)</summary>
+    <pre id="logBox"></pre>
+  </details>
+
+  <script>
+    const logBox = document.getElementById("logBox");
+    function addLog(msg) {
+      const ts = new Date().toLocaleTimeString();
+      logBox.textContent = `[${ts}] ${msg}\n` + logBox.textContent.slice(0, 6000);
+    }
+
+    async function api(url, opts = {}) {
+      const r = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok && !data.error) data.error = `HTTP ${r.status}`;
+      return data;
+    }
+
+    function setLayout(mode, btn) {
+      const grid = document.getElementById("videoGrid");
+      grid.classList.remove("single-visible", "single-thermal");
+      if (mode !== "dual") grid.classList.add(mode);
+      document.querySelectorAll(".toolbar button[data-layout]").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+    }
+
+    function switchProfile(cam) {
+      const prof = document.getElementById(`profile-${cam}`).value;
+      const img = document.getElementById(`img-${cam}`);
+      img.src = `/api/video/${cam}?profile=${prof}&t=${Date.now()}`;
+      addLog(`切换 ${cam} 视频码流 -> ${prof}`);
+    }
+
+    function snapshot(cam) {
+      const prof = document.getElementById(`profile-${cam}`).value;
+      const a = document.createElement("a");
+      a.href = `/api/snapshot/${cam}?profile=${prof}&t=${Date.now()}`;
+      a.download = `${cam}_${prof}_${Date.now()}.jpg`;
+      a.click();
+      addLog(`抓拍 ${cam} (${prof})`);
+    }
+
+    function toggleFullscreen(id) {
+      const el = document.getElementById(id);
+      if (!document.fullscreenElement) el.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
+
+    function copyUri(cam) {
+      const txt = document.getElementById(`uri-${cam}`).textContent;
+      navigator.clipboard?.writeText(txt);
+      addLog(`已复制 RTSP 地址: ${txt}`);
+    }
+
+    // ---------- PTZ Control ----------
+    function ptzSpeed() {
+      return Number(document.getElementById("ptzSpeed").value) / 100.0;
+    }
+
+    async function ptzMove(pan, tilt, zoom) {
+      const s = ptzSpeed();
+      const target = document.getElementById("ptzTarget").value;
+      const res = await api("/api/ptz/move", {
+        method: "POST",
+        body: JSON.stringify({ target, pan: pan * s, tilt: tilt * s, zoom: zoom * s }),
+      });
+      if (!res.ok) addLog(`PTZ 移动失败: ${JSON.stringify(res)}`);
+    }
+
+    async function ptzStop() {
+      const target = document.getElementById("ptzTarget").value;
+      await api("/api/ptz/stop", { method: "POST", body: JSON.stringify({ target }) });
+    }
+
+    document.querySelectorAll(".dpad button[data-pan], .zoom-btns button[data-zoom]").forEach(btn => {
+      let moving = false;
+      const start = e => {
+        e.preventDefault();
+        if (moving) return;
+        moving = true;
+        const pan = Number(btn.dataset.pan || 0);
+        const tilt = Number(btn.dataset.tilt || 0);
+        const zoom = Number(btn.dataset.zoom || 0);
+        ptzMove(pan, tilt, zoom);
+      };
+      const end = () => {
+        if (!moving) return;
+        moving = false;
+        ptzStop();
+      };
+      btn.addEventListener("pointerdown", start);
+      btn.addEventListener("pointerup", end);
+      btn.addEventListener("pointercancel", end);
+      btn.addEventListener("pointerleave", end);
+    });
+
+    const activeKeys = new Set();
+    const keyMap = {
+      ArrowUp: [0, 1, 0], w: [0, 1, 0], W: [0, 1, 0],
+      ArrowDown: [0, -1, 0], s: [0, -1, 0], S: [0, -1, 0],
+      ArrowLeft: [-1, 0, 0], a: [-1, 0, 0], A: [-1, 0, 0],
+      ArrowRight: [1, 0, 0], d: [1, 0, 0], D: [1, 0, 0],
+      "+": [0, 0, 1], "=": [0, 0, 1], "-": [0, 0, -1],
+    };
+    window.addEventListener("keydown", e => {
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (keyMap[e.key] && !activeKeys.has(e.key)) {
+        activeKeys.add(e.key);
+        const [p, t, z] = keyMap[e.key];
+        ptzMove(p, t, z);
+      }
+    });
+    window.addEventListener("keyup", e => {
+      if (activeKeys.has(e.key)) {
+        activeKeys.delete(e.key);
+        if (activeKeys.size === 0) ptzStop();
+      }
+    });
+
+    async function loadPresets() {
+      const sel = document.getElementById("ptzTarget").value;
+      const target = sel === "visible" ? "visible" : "thermal";
+      const data = await api(`/api/ptz/presets?target=${target}`);
+      const box = document.getElementById("presetSelect");
+      box.innerHTML = "";
+      (data.presets || []).slice(0, 40).forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.token;
+        opt.textContent = `${p.token}: ${p.name}`;
+        box.appendChild(opt);
+      });
+    }
+
+    async function presetAction(action) {
+      const sel = document.getElementById("ptzTarget").value;
+      const target = sel === "visible" ? "visible" : "thermal";
+      const box = document.getElementById("presetSelect");
+      const token = box.value || "1";
+      let name = "";
+      if (action === "set") {
+        name = prompt("请输入预置点名称:", `预置点 ${token}`) || "";
+        if (!name) return;
+      }
+      const res = await api("/api/ptz/preset", {
+        method: "POST",
+        body: JSON.stringify({ target, action, token, name }),
+      });
+      addLog(`预置点 ${action}(${target}/${token}): ${res.ok ? "成功" : res.error}`);
+      if (action !== "goto") loadPresets();
+    }
+
+    // ---------- Light Control ----------
+    let lightOn = false;
+    function updateLightUi(st) {
+      const vis = st?.visible || {};
+      if (vis.ok) {
+        const b = vis.white_brightness ?? 80;
+        document.getElementById("lightBright").value = b;
+        document.getElementById("lightBrightVal").textContent = b + "%";
+      }
+      lightOn = Boolean(st?.light_on ?? (vis.mode === "colorVuWhiteLight"));
+      document.getElementById("lightStatusText").textContent = lightOn ? "白光已开启" : "已关闭";
+      document.getElementById("btn-light-on").classList.toggle("active", lightOn);
+      document.getElementById("btn-light-off").classList.toggle("active", !lightOn);
+    }
+
+    async function setLight(payload) {
+      const b = Number(document.getElementById("lightBright").value);
+      const res = await api("/api/light", {
+        method: "POST",
+        body: JSON.stringify({ brightness: b, white_brightness: b, ...payload }),
+      });
+      if (res.status) updateLightUi(res.status);
+      addLog(`补光灯控制: ${res.ok ? "成功" : res.error}`);
+    }
+
+    function applyLightBrightness() {
+      if (lightOn) {
+        setLight({ action: "on" });
+      }
+    }
+
+    // ---------- Two-Way Audio Intercom (WebSocket 8kHz Int16 PCM) ----------
+    let ws = null;
+    let listening = false;
+    let talking = false;
+    let audioCtx = null;
+    let nextPlayTime = 0;
+    let micStream = null;
+    let micNode = null;
+    let micSource = null;
+
+    function ensureWs() {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return ws;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws/audio`);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        addLog("语音 WebSocket 已连接");
+        ws.send(JSON.stringify({ cmd: "listen", enabled: listening }));
+        ws.send(JSON.stringify({ cmd: "talk", enabled: talking }));
+      };
+      ws.onmessage = ev => {
+        if (typeof ev.data === "string") {
+          const msg = JSON.parse(ev.data);
+          updateAudioStatus(msg);
+        } else if (listening && audioCtx) {
+          playPcm8k(ev.data);
+        }
+      };
+      ws.onclose = () => {
+        updateAudioStatus({ rtsp_state: "idle", rx_packets: 0, tx_packets: 0, rx_level: 0, tx_level: 0 });
+      };
+      return ws;
+    }
+
+    function updateAudioStatus(st) {
+      const pill = document.getElementById("pill-audio");
+      const active = st.rtsp_state === "streaming";
+      pill.className = "pill " + (st.error ? "err" : active ? "ok" : "");
+      pill.innerHTML = `<span class="led"></span>语音对讲: ${st.error ? "错误" : active ? "已连通" : "待机"}`;
+      document.getElementById("audioCounters").textContent = `RX:${st.rx_packets || 0} TX:${st.tx_packets || 0}`;
+      document.getElementById("rxMeter").style.width = Math.round((st.rx_level || 0) * 100) + "%";
+      document.getElementById("txMeter").style.width = Math.round((st.tx_level || 0) * 100) + "%";
+    }
+
+    function ensureAudioCtx() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function playPcm8k(arrayBuf) {
+      const int16 = new Int16Array(arrayBuf);
+      if (!int16.length) return;
+      const buf = audioCtx.createBuffer(1, int16.length, 8000);
+      const ch = buf.getChannelData(0);
+      const gain = Number(document.getElementById("localGain").value) / 100.0;
+      for (let i = 0; i < int16.length; i++) {
+        ch[i] = Math.max(-1, Math.min(1, (int16[i] / 32768.0) * gain));
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now || nextPlayTime - now > 0.35) nextPlayTime = now + 0.04;
+      src.start(nextPlayTime);
+      nextPlayTime += buf.duration;
+    }
+
+    function toggleListen() {
+      ensureAudioCtx();
+      listening = !listening;
+      nextPlayTime = 0;
+      const btn = document.getElementById("btnListen");
+      btn.textContent = listening ? "停止监听" : "开启监听";
+      btn.classList.toggle("active", listening);
+      const sock = ensureWs();
+      if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ cmd: "listen", enabled: listening }));
+      addLog(listening ? "已开启相机麦克风监听" : "已静音监听");
+    }
+
+    function downsampleTo8kInt16(floatSamples, inputRate) {
+      const ratio = inputRate / 8000;
+      const outLen = Math.floor(floatSamples.length / ratio);
+      const out = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(floatSamples.length, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += floatSamples[j];
+        const v = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+        out[i] = v < 0 ? v * 32768 : v * 32767;
+      }
+      return out;
+    }
+
+    async function startMicIfNeeded() {
+      ensureAudioCtx();
+      if (micStream) return true;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        const hint = document.getElementById("micHint");
+        hint.style.display = "block";
+        hint.textContent = "浏览器要求通过 http://127.0.0.1:8088 或 HTTPS 访问才开放麦克风权限。";
+        addLog("麦克风不可用: 请通过 http://127.0.0.1:8088 打开控制台");
+        return false;
+      }
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        micSource = audioCtx.createMediaStreamSource(micStream);
+        // ScriptProcessorNode works cleanly across localhost & file/blob contexts without extra worker files.
+        micNode = audioCtx.createScriptProcessor(1024, 1, 1);
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0;
+        micNode.onaudioprocess = ev => {
+          if (!talking || !ws || ws.readyState !== WebSocket.OPEN) return;
+          const pcm16 = downsampleTo8kInt16(ev.inputBuffer.getChannelData(0), audioCtx.sampleRate);
+          if (pcm16.length > 0) ws.send(pcm16.buffer);
+        };
+        micSource.connect(micNode);
+        micNode.connect(silentGain);
+        silentGain.connect(audioCtx.destination);
+        document.getElementById("micHint").style.display = "none";
+        return true;
+      } catch (err) {
+        addLog(`获取麦克风失败: ${err.message || err}`);
+        return false;
+      }
+    }
+
+    async function setTalking(on) {
+      if (on) {
+        const ok = await startMicIfNeeded();
+        if (!ok) return;
+      }
+      talking = on;
+      const sock = ensureWs();
+      if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ cmd: "talk", enabled: talking }));
+      document.getElementById("btnPtt").classList.toggle("talking", talking);
+      document.getElementById("btnTalkLock").classList.toggle("active", talking);
+      document.getElementById("talkState").textContent = talking ? "正在喊话" : "未发送";
+    }
+
+    function toggleTalkLock() {
+      setTalking(!talking);
+    }
+
+    const pttBtn = document.getElementById("btnPtt");
+    pttBtn.addEventListener("pointerdown", e => { e.preventDefault(); setTalking(true); });
+    pttBtn.addEventListener("pointerup", () => setTalking(false));
+    pttBtn.addEventListener("pointercancel", () => setTalking(false));
+    pttBtn.addEventListener("pointerleave", () => { if (talking && !document.getElementById("btnTalkLock").classList.contains("active")) setTalking(false); });
+
+    async function saveAudioConfig() {
+      const spk = Number(document.getElementById("camSpkVol").value);
+      const mic = Number(document.getElementById("camMicVol").value);
+      const res = await api("/api/audio/config", {
+        method: "POST",
+        body: JSON.stringify({ speaker_volume: spk, mic_volume: mic }),
+      });
+      addLog(`更新相机音量: 喇叭=${spk}, 麦=${mic} -> ${res.ok ? "成功" : res.error}`);
+    }
+
+    // ---------- Status Polling ----------
+    async function refreshStatus(forceOnvif = false) {
+      const data = await api(`/api/status?refresh=${forceOnvif ? "1" : "0"}`);
+      const cams = data.cameras || {};
+      for (const key of ["visible", "thermal"]) {
+        const c = cams[key];
+        if (!c) continue;
+        const pill = document.getElementById(`pill-${key}`);
+        pill.className = "pill " + (c.onvif_ok ? "ok" : "err");
+        pill.innerHTML = `<span class="led"></span>${key === "visible" ? "可见光" : "热成像"} ${c.ip}: ${c.onvif_ok ? "ONVIF 已连通" : "离线"}`;
+        const prof = document.getElementById(`profile-${key}`).value;
+        document.getElementById(`uri-${key}`).textContent = c.rtsp_uris?.[prof] || "";
+
+        const st = data.streams?.[`${key}:${prof}`];
+        const hud = document.getElementById(`hud-${key}`);
+        if (st) {
+          hud.textContent = st.connected ? `${st.resolution || ""} · ${st.fps || 0} FPS` : `重连中 (${st.error || "..."})`;
+        }
+      }
+      if (data.audio) updateAudioStatus(data.audio);
+    }
+
+    async function init() {
+      await refreshStatus(false);
+      await loadPresets();
+      const l = await api("/api/light/status");
+      if (l.status) updateLightUi(l.status);
+      const a = await api("/api/audio/config");
+      if (a.config?.ok) {
+        document.getElementById("camSpkVol").value = a.config.speaker_volume;
+        document.getElementById("camSpkVal").textContent = a.config.speaker_volume;
+        document.getElementById("camMicVol").value = a.config.mic_volume;
+        document.getElementById("camMicVal").textContent = a.config.mic_volume;
+      }
+      setInterval(() => refreshStatus(false), 3000);
+    }
+    init();
+  </script>
+</body>
+</html>
